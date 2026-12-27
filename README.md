@@ -11,7 +11,7 @@ AWS Incident Reconstruction for Fintech Environments
 ```
 
 [![Go Version](https://img.shields.io/badge/go-1.22+-blue.svg?style=flat-square)](https://golang.org)
-[![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg?style=flat-square)](https://github.com/klaudtrace/klaudtrace)
+[![Tests](https://github.com/KVLNK12305/KlaudTrace/actions/workflows/tests.yml/badge.svg)](https://github.com/KVLNK12305/KlaudTrace/actions/workflows/tests.yml)
 [![Determinism](https://img.shields.io/badge/analysis-100%25%20deterministic-blueviolet.svg?style=flat-square)](https://github.com/klaudtrace/klaudtrace)
 [![Offline First](https://img.shields.io/badge/runtime-offline--first-success.svg?style=flat-square)](https://github.com/klaudtrace/klaudtrace)
 [![License](https://img.shields.io/badge/license-Apache--2.0-lightgrey.svg?style=flat-square)](LICENSE)
