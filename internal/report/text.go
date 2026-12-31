@@ -20,14 +20,14 @@ func RenderText(summary *model.IncidentSummary) string {
 	b.WriteString("Time Window:\n")
 	if !summary.TimeWindowStart.IsZero() {
 		dur := summary.TimeWindowEnd.Sub(summary.TimeWindowStart).Round(time.Second)
-		b.WriteString(fmt.Sprintf("  %s to %s (%s)\n",
+		b.WriteString(safef("  %s to %s (%s)\n",
 			summary.TimeWindowStart.UTC().Format("2006-01-02 15:04:05 UTC"),
 			summary.TimeWindowEnd.UTC().Format("2006-01-02 15:04:05 UTC"),
 			dur))
 	} else {
 		b.WriteString("  No events in time window\n")
 	}
-	b.WriteString(fmt.Sprintf("  Events: %d ingested | %d errors/denials\n\n", summary.TotalEvents, summary.ErrorEvents))
+	b.WriteString(safef("  Events: %d ingested | %d errors/denials\n\n", summary.TotalEvents, summary.ErrorEvents))
 
 	// Identities
 	b.WriteString("Identities:\n")
@@ -39,7 +39,7 @@ func RenderText(summary *model.IncidentSummary) string {
 			if id.CorrelationConfidence == model.ConfidenceUndetermined {
 				note = ", origin undetermined"
 			}
-			b.WriteString(fmt.Sprintf("  - %s (%s%s)\n", id.DisplayName(), id.Type, note))
+			b.WriteString(safef("  - %s (%s%s)\n", id.DisplayName(), id.Type, note))
 		}
 	}
 	b.WriteString("\n")
@@ -50,7 +50,7 @@ func RenderText(summary *model.IncidentSummary) string {
 		b.WriteString("  (No classified fintech assets affected)\n")
 	} else {
 		for _, a := range summary.AffectedAssets {
-			b.WriteString(fmt.Sprintf("  - %s\n", a.DisplayString()))
+			b.WriteString(safef("  - %s\n", a.DisplayString()))
 		}
 	}
 	b.WriteString("\n")
@@ -61,16 +61,16 @@ func RenderText(summary *model.IncidentSummary) string {
 		b.WriteString("  (No complex activity paths reconstructed)\n")
 	} else {
 		for _, p := range summary.Paths {
-			b.WriteString(fmt.Sprintf("  [%s] %s (Confidence: %s)\n", p.ID, p.Title, p.Confidence))
+			b.WriteString(safef("  [%s] %s (Confidence: %s)\n", p.ID, p.Title, p.Confidence))
 			for i, node := range p.Nodes {
 				prefix := "    "
 				if i > 0 {
 					prefix = "      ↓ "
 				}
 				if node.Detail != "" {
-					b.WriteString(fmt.Sprintf("%s%s (%s)\n", prefix, node.Label, node.Detail))
+					b.WriteString(safef("%s%s (%s)\n", prefix, node.Label, node.Detail))
 				} else {
-					b.WriteString(fmt.Sprintf("%s%s\n", prefix, node.Label))
+					b.WriteString(safef("%s%s\n", prefix, node.Label))
 				}
 			}
 			b.WriteString("\n")
@@ -83,18 +83,18 @@ func RenderText(summary *model.IncidentSummary) string {
 		b.WriteString("  (No impact findings triggered)\n")
 	} else {
 		for _, f := range summary.Findings {
-			b.WriteString(fmt.Sprintf("  - [%s] %s [%s]\n", f.Severity, f.Title, f.Confidence))
-			b.WriteString(fmt.Sprintf("    Details:     %s\n", f.Description))
-			b.WriteString(fmt.Sprintf("    Evidence:    %s\n", f.EvidenceBasis))
-			b.WriteString(fmt.Sprintf("    Limitations: %s\n", f.Limitations))
-			b.WriteString(fmt.Sprintf("    Source Refs: %d event(s)\n", len(f.Evidence)))
+			b.WriteString(safef("  - [%s] %s [%s]\n", f.Severity, f.Title, f.Confidence))
+			b.WriteString(safef("    Details:     %s\n", f.Description))
+			b.WriteString(safef("    Evidence:    %s\n", f.EvidenceBasis))
+			b.WriteString(safef("    Limitations: %s\n", f.Limitations))
+			b.WriteString(safef("    Source Refs: %d event(s)\n", len(f.Evidence)))
 			b.WriteString("\n")
 		}
 	}
 
 	// Assessment Statement
 	b.WriteString("Assessment:\n")
-	b.WriteString(fmt.Sprintf("  %q\n\n", summary.AssessmentStatement))
+	b.WriteString(safef("  %q\n\n", summary.AssessmentStatement))
 
 	b.WriteString("==================================================\n")
 	return b.String()
@@ -112,15 +112,15 @@ func RenderTimelineText(events []*model.NormalizedEvent) string {
 			status = fmt.Sprintf("FAILED (%s)", e.ErrorCode)
 		}
 
-		b.WriteString(fmt.Sprintf("[%3d] %s | %s | %s | %s\n",
+		b.WriteString(safef("[%3d] %s | %s | %s | %s\n",
 			i+1, timeStr, e.Action.Normalized, e.Identity.DisplayName(), status))
 
 		if len(e.Resources) > 0 {
 			for _, r := range e.Resources {
-				b.WriteString(fmt.Sprintf("      Resource: %s\n", r.DisplayString()))
+				b.WriteString(safef("      Resource: %s\n", r.DisplayString()))
 			}
 		}
-		b.WriteString(fmt.Sprintf("      Event ID: %s | Source IP: %s\n", e.ID, e.SourceIPAddress))
+		b.WriteString(safef("      Event ID: %s | Source IP: %s\n", e.ID, e.SourceIPAddress))
 	}
 
 	return b.String()
@@ -132,19 +132,19 @@ func RenderPathsText(paths []model.ObservedPath) string {
 	b.WriteString("RECONSTRUCTED OBSERVED PATHS\n\n")
 
 	for _, p := range paths {
-		b.WriteString(fmt.Sprintf("=== %s (Confidence: %s) ===\n", p.Title, p.Confidence))
+		b.WriteString(safef("=== %s (Confidence: %s) ===\n", p.Title, p.Confidence))
 		for i, node := range p.Nodes {
 			prefix := ""
 			if i > 0 {
 				prefix = "  ↓ "
 			}
 			if node.Detail != "" {
-				b.WriteString(fmt.Sprintf("%s%s (%s)\n", prefix, node.Label, node.Detail))
+				b.WriteString(safef("%s%s (%s)\n", prefix, node.Label, node.Detail))
 			} else {
-				b.WriteString(fmt.Sprintf("%s%s\n", prefix, node.Label))
+				b.WriteString(safef("%s%s\n", prefix, node.Label))
 			}
 		}
-		b.WriteString(fmt.Sprintf("Evidence events: %d\n\n", len(p.Evidence)))
+		b.WriteString(safef("Evidence events: %d\n\n", len(p.Evidence)))
 	}
 
 	return b.String()

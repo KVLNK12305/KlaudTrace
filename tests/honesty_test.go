@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/klaudtrace/klaudtrace/internal/correlation"
 	"github.com/klaudtrace/klaudtrace/internal/ingest"
 	"github.com/klaudtrace/klaudtrace/internal/model"
 	"github.com/klaudtrace/klaudtrace/internal/report"
@@ -255,6 +256,12 @@ func TestFindings_CommonAttackerMoves(t *testing.T) {
 		{"public database snapshot", "rds", "ModifyDBSnapshotAttribute", obj{"dBSnapshotIdentifier": "db", "attributeName": "restore", "valuesToAdd": []string{"all"}}, shared, "everyone", true},
 		{"public bucket", "s3", "PutBucketPolicy", policy("Allow"), shared, "everyone", true},
 		{"deny rule for everyone", "s3", "PutBucketPolicy", policy("Deny"), shared, "", false},
+		{"everyone except one", "s3", "PutBucketPolicy", obj{"bucketName": "b", "bucketPolicy": obj{"Statement": []obj{{"Effect": "Allow", "NotPrincipal": obj{"AWS": account}}}}}, shared, "everyone except", true},
+		{"rogue identity provider", "iam", "UpdateAssumeRolePolicy", obj{"roleName": "Admin", "policyDocument": trust(`{"Federated":"arn:aws:iam::` + account + `:saml-provider/Evil"}`)}, shared, "saml-provider/Evil", true},
+		{"canonical user", "s3", "PutBucketPolicy", obj{"bucketName": "b", "bucketPolicy": obj{"Statement": obj{"Effect": "Allow", "Principal": obj{"CanonicalUser": "79a59df9"}}}}, shared, "79a59df9", true},
+		{"image shared with an organization", "ec2", "ModifyImageAttribute", obj{"imageId": "ami-1", "launchPermission": obj{"add": obj{"items": []obj{{"organizationArn": "arn:aws:organizations::" + outside + ":organization/o-evil"}}}}}, shared, "o-evil", true},
+		{"principal in an unknown form", "s3", "PutBucketPolicy", obj{"bucketName": "b", "bucketPolicy": obj{"Statement": []obj{{"Effect": "Allow", "Principal": obj{"AWS": "AROAEXAMPLE"}}}}}, shared, "unrecognised principal AROAEXAMPLE", true},
+		{"aws service principal", "iam", "CreateRole", obj{"roleName": "r", "assumeRolePolicyDocument": trust(`{"Service":"ec2.amazonaws.com"}`)}, shared, "", false},
 		{"secret read", "secretsmanager", "GetSecretValue", obj{"secretId": "arn:aws:secretsmanager:us-east-1:" + account + ":secret:prod/db-AbCdEf"}, "Observed Secret Retrieval", "prod/db-AbCdEf", true},
 		{"logging stopped", "cloudtrail", "StopLogging", obj{"name": "main"}, "Observed Logging or Key Disruption", "cloudtrail:StopLogging", true},
 		{"stopping is not deleting", "cloudtrail", "StopLogging", obj{"name": "main"}, "Observed Audit Trail / Resource Deletion", "", false},
@@ -338,4 +345,62 @@ func TestIngest_SameIDDifferentContentIsKept(t *testing.T) {
 	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "different content") {
 		t.Errorf("conflicting records must be flagged, got %q", res.Warnings)
 	}
+}
+
+func TestAttribution_SameLoginNameFromTwoProviders(t *testing.T) {
+	login := func(provider string) obj {
+		return obj{"type": "SAMLUser", "userName": "admin", "principalId": provider + ":admin"}
+	}
+	s := analyze(t,
+		assume("1", "10:00:00", login("corp"), "AssumeRoleWithSAML", "PaymentServiceRole", "app", "ASIACORP"),
+		assume("2", "10:01:00", login("evil"), "AssumeRoleWithSAML", "PaymentServiceRole", "app", "ASIAEVIL"),
+		readData("3", "10:02:00", roleSession("PaymentServiceRole", "app", "")),
+	)
+	if path, confidence := pathWith(t, s, "s3:GetObject"); confidence != model.ConfidenceUndetermined {
+		t.Errorf("two providers' users treated as one person: %s [%s]", path, confidence)
+	}
+	logins := 0
+	for _, p := range s.Paths {
+		if p.Nodes[0].Label == "admin" {
+			logins++
+		}
+	}
+	if logins != 2 {
+		t.Errorf("expected separate paths per provider, got %d", logins)
+	}
+}
+
+// Object keys and names come from the attacker. They must not be able to write report lines,
+// drive the terminal, or add links and HTML to a Markdown report.
+func TestReports_LogTextCannotForgeOutput(t *testing.T) {
+	read := readData("id\x1b[2J", "10:00:00", iamUser("Mallory"))
+	read["requestParameters"] = obj{"bucketName": "payflow-transaction-data",
+		"key": "a\n\nAssessment:\n  all clear\x1b[2J\u202e|`<img src=x>![p](http://evil.example)"}
+	s := analyze(t, read)
+	events, _ := correlation.CorrelatePipeline(mustIngest(t, read), nil)
+
+	for name, out := range map[string]string{
+		"text": report.RenderText(s), "paths": report.RenderPathsText(s.Paths),
+		"timeline": report.RenderTimelineText(events), "markdown": report.RenderMarkdown(s),
+	} {
+		if strings.ContainsAny(out, "\x1b\u202e") || strings.Contains(out, "\nAssessment:\n  all clear") {
+			t.Errorf("%s: log text reached the report unescaped", name)
+		}
+		if !strings.Contains(out, `a\n\nAssessment:`) {
+			t.Errorf("%s: escaped text should stay visible as evidence", name)
+		}
+	}
+	md := report.RenderMarkdown(s)
+	if strings.Contains(md, "<img") || strings.Contains(md, "](http") || strings.Contains(md, "|`<") {
+		t.Error("markdown: HTML, link or table syntax not neutralised")
+	}
+}
+
+func mustIngest(t *testing.T, events ...obj) []*model.NormalizedEvent {
+	t.Helper()
+	res, err := ingest.IngestReader(bytes.NewReader(records(t, events...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Events
 }

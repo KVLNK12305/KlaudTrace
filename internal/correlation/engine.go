@@ -83,7 +83,7 @@ func deriveSessionKey(e *model.NormalizedEvent) string {
 		return strings.ToLower(e.Identity.ARN)
 	}
 	if e.Identity.UserName != "" {
-		return strings.ToLower(e.Identity.UserName)
+		return strings.ToLower(e.Identity.Lineage())
 	}
 	return strings.ToLower(string(e.Identity.Type) + "/" + e.SourceIPAddress)
 }

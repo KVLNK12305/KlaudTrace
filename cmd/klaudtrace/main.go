@@ -99,7 +99,7 @@ func runCommand(command string, rawArgs []string) {
 
 	if len(ingestRes.Warnings) > 0 {
 		for _, w := range ingestRes.Warnings {
-			fmt.Fprintf(os.Stderr, "[WARN] %s\n", w)
+			fmt.Fprintf(os.Stderr, "[WARN] %s\n", report.Escape(w))
 		}
 	}
 

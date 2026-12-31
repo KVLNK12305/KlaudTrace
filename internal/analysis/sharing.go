@@ -11,8 +11,9 @@ import (
 
 var accountPattern = regexp.MustCompile(`^(?:arn:aws[\w-]*:(?:iam|sts)::)?(\d{12})(?::.*)?$`)
 
-// outsideGrantees lists the accounts other than the resource owner's, or "everyone",
-// that a policy or sharing change names. It does not evaluate the policy.
+// outsideGrantees lists who a policy or sharing change names beyond the resource owner's
+// account. It does not evaluate the policy. Principals it cannot place are listed as
+// unrecognised rather than dropped.
 func outsideGrantees(e *model.NormalizedEvent) []string {
 	owner := e.SourceRef.FieldEvidence["recipientAccountId"]
 	if owner == "" {
@@ -27,11 +28,17 @@ func outsideGrantees(e *model.NormalizedEvent) []string {
 	walk = func(key string, v any) {
 		switch v := v.(type) {
 		case map[string]any:
-			if effect, _ := v["Effect"].(string); effect == "Deny" {
-				return
+			for k, child := range v {
+				if effect, _ := child.(string); strings.EqualFold(k, "Effect") && effect == "Deny" {
+					return
+				}
 			}
 			for k, child := range v {
-				if k != "remove" && k != "valuesToRemove" && k != "Condition" {
+				switch k = strings.ToLower(k); k {
+				case "remove", "valuestoremove", "condition":
+				case "notprincipal":
+					found = append(found, "everyone except listed principals")
+				default:
 					walk(k, child)
 				}
 			}
@@ -45,11 +52,21 @@ func outsideGrantees(e *model.NormalizedEvent) []string {
 				walk(key, doc) // IAM and KMS record the policy as a JSON string
 				return
 			}
-			public := v == "*" && (key == "Principal" || key == "AWS") || v == "all" && (key == "group" || key == "valuesToAdd")
-			if public {
-				found = append(found, "everyone")
-			} else if m := accountPattern.FindStringSubmatch(v); m != nil && m[1] != owner {
-				found = append(found, m[1])
+			switch key {
+			case "principal", "aws", "userid", "group", "valuestoadd":
+				if v == "*" || v == "all" {
+					found = append(found, "everyone")
+				} else if m := accountPattern.FindStringSubmatch(v); m == nil {
+					found = append(found, "unrecognised principal "+v)
+				} else if m[1] != owner {
+					found = append(found, m[1])
+				}
+			case "federated":
+				found = append(found, "identity provider "+v)
+			case "canonicaluser":
+				found = append(found, "canonical user "+v)
+			case "organizationarn", "organizationalunitarn":
+				found = append(found, v)
 			}
 		}
 	}

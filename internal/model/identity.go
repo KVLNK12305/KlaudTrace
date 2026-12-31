@@ -72,7 +72,8 @@ func (id IdentityRef) DisplayName() string {
 // Lineage identifies a principal together with everyone it was assumed from.
 // Two sessions can share a display name yet have different origins.
 func (id IdentityRef) Lineage() string {
-	key := id.QualifiedName() + "@" + id.AccountID
+	// The principal ID separates same-named logins from different identity providers.
+	key := id.QualifiedName() + "@" + id.AccountID + "#" + id.PrincipalID
 	if id.ParentIdentity != nil {
 		key += " <- " + id.ParentIdentity.Lineage()
 	}
