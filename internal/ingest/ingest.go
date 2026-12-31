@@ -7,7 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/klaudtrace/klaudtrace/internal/model"
@@ -21,8 +25,97 @@ type IngestionResult struct {
 	TotalRaw int                      `json:"total_raw"`
 }
 
-// IngestFile opens and parses a CloudTrail log file (supports .json and .json.gz).
+// IngestFile parses a CloudTrail log file (.json, .jsonl or .gz), or every one below a folder.
 func IngestFile(path string) (*IngestionResult, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open log file %q: %w", path, err)
+	}
+	var result *IngestionResult
+	if info.IsDir() {
+		result, err = ingestDir(path)
+	} else {
+		result, err = ingestOne(path)
+	}
+	if err != nil {
+		return result, err
+	}
+	dropCopies(result)
+	return result, nil
+}
+
+// ingestDir reads every CloudTrail log below a folder. Files that cannot be read become
+// warnings, so one bad file does not hide the rest and is not silently skipped.
+func ingestDir(root string) (*IngestionResult, error) {
+	merged := &IngestionResult{}
+	files := 0
+	err := fs.WalkDir(os.DirFS(root), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			merged.Warnings = append(merged.Warnings, fmt.Sprintf("%s: %v", name, err))
+			return nil
+		}
+		if d.IsDir() {
+			// AWS stores these beside the logs, but they do not hold API call records.
+			if d.Name() == "CloudTrail-Digest" || d.Name() == "CloudTrail-Insight" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".json", ".jsonl", ".gz":
+		default:
+			return nil
+		}
+		files++
+		res, err := ingestOne(filepath.Join(root, name))
+		if err != nil {
+			merged.Warnings = append(merged.Warnings, fmt.Sprintf("%s: skipped: %v", name, err))
+			return nil
+		}
+		for _, e := range res.Events {
+			e.SourceRef.SourceFile = name
+		}
+		for _, w := range res.Warnings {
+			merged.Warnings = append(merged.Warnings, name+": "+w)
+		}
+		merged.Events = append(merged.Events, res.Events...)
+		merged.TotalRaw += res.TotalRaw
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read folder %q: %w", root, err)
+	}
+	if files == 0 {
+		return nil, fmt.Errorf("no .json, .jsonl or .gz files found in %q", root)
+	}
+	return merged, nil
+}
+
+// dropCopies removes repeated deliveries of the same event. Records that share an ID but
+// differ in content are both kept and flagged, since evidence must not vanish silently.
+func dropCopies(result *IngestionResult) {
+	byID := make(map[string][]*model.NormalizedEvent, len(result.Events))
+	kept := result.Events[:0]
+	for _, e := range result.Events {
+		// "gen-" IDs were made up by the parser because the record had none.
+		if earlier := byID[e.ID]; len(earlier) > 0 && !strings.HasPrefix(e.ID, "gen-") {
+			if slices.ContainsFunc(earlier, func(prev *model.NormalizedEvent) bool { return sameJSON(prev.RawJSON, e.RawJSON) }) {
+				continue
+			}
+			result.Warnings = append(result.Warnings, fmt.Sprintf("Event %s appears more than once with different content; both kept", e.ID))
+		}
+		byID[e.ID] = append(byID[e.ID], e)
+		kept = append(kept, e)
+	}
+	result.Events = kept
+}
+
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+func ingestOne(path string) (*IngestionResult, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open log file %q: %w", path, err)
@@ -136,6 +229,10 @@ func parseSingleRawMessage(msg json.RawMessage, index int, result *IngestionResu
 	var raw parser.RawCloudTrailEvent
 	if err := json.Unmarshal(msg, &raw); err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("Record #%d: malformed JSON: %v", index, err))
+		return
+	}
+	if raw.EventName == "" && raw.EventSource == "" {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("Record #%d: not a CloudTrail event", index))
 		return
 	}
 	raw.Raw = msg

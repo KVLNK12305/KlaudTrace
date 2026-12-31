@@ -19,7 +19,7 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, `KlaudTrace — AWS Incident Reconstruction for Fintech Environments (v%s)
 
 Usage:
-  klaudtrace <command> [options] <logfile>
+  klaudtrace <command> [options] <logfile or folder>
 
 Commands:
   analyze   Reconstruct incident, affected assets, observed paths, and actual impact
@@ -83,7 +83,7 @@ func runCommand(command string, rawArgs []string) {
 	_ = fs.Parse(flags)
 
 	if len(pos) < 1 {
-		fmt.Fprintf(os.Stderr, "Error: Missing CloudTrail log file argument.\n\n")
+		fmt.Fprintf(os.Stderr, "Error: Missing CloudTrail log file or folder argument.\n\n")
 		fs.Usage()
 		os.Exit(1)
 	}

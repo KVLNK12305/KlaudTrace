@@ -47,7 +47,9 @@ func NormalizeAction(service, verb string) ActionRef {
 
 	case "iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:CreatePolicy",
 		"iam:CreateUser", "iam:CreateAccessKey", "iam:AttachUserPolicy", "iam:PutUserPolicy",
-		"iam:UpdateAssumeRolePolicy":
+		"iam:UpdateAssumeRolePolicy", "s3:PutBucketPolicy", "kms:PutKeyPolicy", "secretsmanager:PutResourcePolicy",
+		"ec2:ModifySnapshotAttribute", "ec2:ModifyImageAttribute",
+		"rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute":
 		ref.IsPrivileged = true
 
 	case "cloudtrail:DeleteTrail", "cloudtrail:StopLogging", "cloudtrail:UpdateTrail",
@@ -55,8 +57,12 @@ func NormalizeAction(service, verb string) ActionRef {
 		ref.IsDestructive = true
 		ref.IsPrivileged = true
 
-	case "s3:GetObject", "kms:Decrypt", "sqs:ReceiveMessage", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan", "secretsmanager:GetSecretValue":
+	case "s3:GetObject", "kms:Decrypt", "sqs:ReceiveMessage", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan":
 		ref.IsDataRead = true
+
+	case "secretsmanager:GetSecretValue":
+		ref.IsDataRead = true
+		ref.IsCredentialAccess = true
 
 	case "s3:PutObject", "s3:CopyObject", "s3:PostObject", "sqs:SendMessage", "dynamodb:PutItem", "dynamodb:UpdateItem":
 		ref.IsDataWrite = true

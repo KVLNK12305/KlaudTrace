@@ -33,9 +33,9 @@ func NewTracker() *Tracker {
 	}
 }
 
-// RegisterAssumeRole registers an AssumeRole event and stores its issued session.
+// RegisterAssumeRole registers an AssumeRole, SAML or web identity login and stores its issued session.
 func (t *Tracker) RegisterAssumeRole(event *model.NormalizedEvent) *SessionRecord {
-	if event == nil || event.Action.Normalized != "sts:AssumeRole" || event.IsError() {
+	if event == nil || !issuesRoleSession(event.Action.Normalized) || event.IsError() {
 		return nil
 	}
 
@@ -97,32 +97,13 @@ func (t *Tracker) CorrelateEvent(event *model.NormalizedEvent) {
 			}
 		}
 
-		// 2. Second priority: match by Role ARN/Name + Session Name created prior to this event
+		// 2. Second priority: role + session name. Names can be reused by anyone, so this is
+		// only an inference, and only when every session it could be has the same origin.
 		if !matched {
-			lookupKey := buildRoleLookupKey(event.Identity.SessionIssuerARN, event.Identity.SessionName)
-			if lookupKey == "|" {
-				lookupKey = buildRoleLookupKey(event.Identity.SessionIssuerName, event.Identity.SessionName)
-			}
-			candidates := t.sessionsByRoleKey[lookupKey]
-			if len(candidates) == 0 && event.Identity.SessionIssuerName != "" {
-				// try just role name
-				candidates = t.sessionsByRoleKey[buildRoleLookupKey(event.Identity.SessionIssuerName, event.Identity.SessionName)]
-			}
-
-			if len(candidates) > 0 {
-				var match *SessionRecord
-				for i := len(candidates) - 1; i >= 0; i-- {
-					cand := candidates[i]
-					if !cand.CreationTime.After(event.Timestamp) {
-						match = cand
-						break
-					}
-				}
-				if match != nil {
-					event.Identity.ParentIdentity = cloneIdentity(match.ParentIdentity)
-					event.Identity.CorrelationConfidence = model.ConfidenceCorrelated
-					matched = true
-				}
+			if match := t.matchByName(event); match != nil {
+				event.Identity.ParentIdentity = cloneIdentity(match.ParentIdentity)
+				event.Identity.CorrelationConfidence = model.ConfidenceInferred
+				matched = true
 			}
 		}
 
@@ -135,10 +116,37 @@ func (t *Tracker) CorrelateEvent(event *model.NormalizedEvent) {
 		event.Identity.CorrelationConfidence = model.ConfidenceObserved
 	}
 
-	// If this event was a successful AssumeRole, register the newly created session
-	if event.Action.Normalized == "sts:AssumeRole" && !event.IsError() {
-		t.RegisterAssumeRole(event)
+	// If this event issued a new role session, register it
+	t.RegisterAssumeRole(event)
+}
+
+// matchByName finds the session an event could belong to by role ARN and session name.
+// It returns nil if there is none, or if the candidates have different origins.
+func (t *Tracker) matchByName(event *model.NormalizedEvent) *SessionRecord {
+	var match *SessionRecord
+	for _, cand := range t.sessionsByRoleKey[buildRoleLookupKey(event.Identity.SessionIssuerARN, event.Identity.SessionName)] {
+		if cand.CreationTime.After(event.Timestamp) {
+			continue
+		}
+		// Both keys are known and exact matching already failed: provably another session.
+		if cand.AccessKeyID != "" && event.Identity.AccessKeyID != "" {
+			continue
+		}
+		if match != nil && match.ParentIdentity.Lineage() != cand.ParentIdentity.Lineage() {
+			return nil
+		}
+		match = cand
 	}
+	return match
+}
+
+// issuesRoleSession reports whether an API call returns credentials for a new role session.
+func issuesRoleSession(action string) bool {
+	switch action {
+	case "sts:AssumeRole", "sts:AssumeRoleWithSAML", "sts:AssumeRoleWithWebIdentity":
+		return true
+	}
+	return false
 }
 
 func cloneIdentity(id model.IdentityRef) *model.IdentityRef {

@@ -14,6 +14,8 @@ const (
 	IdentityTypeRole          IdentityType = "Role"
 	IdentityTypeRoot          IdentityType = "Root"
 	IdentityTypeFederatedUser IdentityType = "FederatedUser"
+	IdentityTypeSAMLUser      IdentityType = "SAMLUser"
+	IdentityTypeWebIdentity   IdentityType = "WebIdentityUser"
 	IdentityTypeAWSService    IdentityType = "AWSService"
 	IdentityTypeUnknown       IdentityType = "Unknown"
 )
@@ -65,6 +67,16 @@ func (id IdentityRef) DisplayName() string {
 		return id.PrincipalID
 	}
 	return string(id.Type)
+}
+
+// Lineage identifies a principal together with everyone it was assumed from.
+// Two sessions can share a display name yet have different origins.
+func (id IdentityRef) Lineage() string {
+	key := id.QualifiedName() + "@" + id.AccountID
+	if id.ParentIdentity != nil {
+		key += " <- " + id.ParentIdentity.Lineage()
+	}
+	return key
 }
 
 // QualifiedName provides a disambiguated string representation.

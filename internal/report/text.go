@@ -35,7 +35,11 @@ func RenderText(summary *model.IncidentSummary) string {
 		b.WriteString("  (None identified)\n")
 	} else {
 		for _, id := range summary.Identities {
-			b.WriteString(fmt.Sprintf("  - %s (%s)\n", id.DisplayName(), id.Type))
+			note := ""
+			if id.CorrelationConfidence == model.ConfidenceUndetermined {
+				note = ", origin undetermined"
+			}
+			b.WriteString(fmt.Sprintf("  - %s (%s%s)\n", id.DisplayName(), id.Type, note))
 		}
 	}
 	b.WriteString("\n")

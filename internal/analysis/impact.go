@@ -1,7 +1,9 @@
 package analysis
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,7 +43,7 @@ func EvaluateImpact(events []*model.NormalizedEvent, paths []model.ObservedPath,
 
 		for _, e := range sensitiveReadEvents {
 			evRefs = append(evRefs, e.SourceRef)
-			idName := e.Identity.DisplayName()
+			idName := e.Identity.Lineage()
 			if !idSeen[idName] {
 				idSeen[idName] = true
 				idRefs = append(idRefs, e.Identity)
@@ -92,7 +94,7 @@ func EvaluateImpact(events []*model.NormalizedEvent, paths []model.ObservedPath,
 
 		for _, e := range kmsEvents {
 			evRefs = append(evRefs, e.SourceRef)
-			idName := e.Identity.DisplayName()
+			idName := e.Identity.Lineage()
 			if !idSeen[idName] {
 				idSeen[idName] = true
 				idRefs = append(idRefs, e.Identity)
@@ -117,7 +119,7 @@ func EvaluateImpact(events []*model.NormalizedEvent, paths []model.ObservedPath,
 	// 3. Check for Administrative Privilege Escalation & Persistence
 	var iamMutationEvents []*model.NormalizedEvent
 	for _, e := range events {
-		if (e.Action.Normalized == "iam:CreateRole" || e.Action.Normalized == "iam:PutRolePolicy" || e.Action.Normalized == "iam:AttachRolePolicy" || e.Action.Normalized == "iam:CreateUser" || e.Action.Normalized == "iam:CreateAccessKey") && !e.IsError() {
+		if (e.Action.Normalized == "iam:CreateRole" || e.Action.Normalized == "iam:PutRolePolicy" || e.Action.Normalized == "iam:AttachRolePolicy" || e.Action.Normalized == "iam:CreateUser" || e.Action.Normalized == "iam:CreateAccessKey" || e.Action.Normalized == "iam:UpdateAssumeRolePolicy") && !e.IsError() {
 			iamMutationEvents = append(iamMutationEvents, e)
 		}
 	}
@@ -130,7 +132,7 @@ func EvaluateImpact(events []*model.NormalizedEvent, paths []model.ObservedPath,
 
 		for _, e := range iamMutationEvents {
 			evRefs = append(evRefs, e.SourceRef)
-			idName := e.Identity.DisplayName()
+			idName := e.Identity.Lineage()
 			if !idSeen[idName] {
 				idSeen[idName] = true
 				idRefs = append(idRefs, e.Identity)
@@ -153,10 +155,10 @@ func EvaluateImpact(events []*model.NormalizedEvent, paths []model.ObservedPath,
 		findingIndex++
 	}
 
-	// 4. Check for Destructive / Evasion Actions (e.g. DeleteTrail)
+	// 4. Check for Deletions (e.g. DeleteTrail)
 	var destructiveEvents []*model.NormalizedEvent
 	for _, e := range events {
-		if e.Action.IsDestructive && !e.IsError() {
+		if e.Action.IsDestructive && strings.HasPrefix(e.Action.Verb, "Delete") && !e.IsError() {
 			destructiveEvents = append(destructiveEvents, e)
 		}
 	}
@@ -169,7 +171,7 @@ func EvaluateImpact(events []*model.NormalizedEvent, paths []model.ObservedPath,
 
 		for _, e := range destructiveEvents {
 			evRefs = append(evRefs, e.SourceRef)
-			idName := e.Identity.DisplayName()
+			idName := e.Identity.Lineage()
 			if !idSeen[idName] {
 				idSeen[idName] = true
 				idRefs = append(idRefs, e.Identity)
@@ -251,7 +253,126 @@ func EvaluateImpact(events []*model.NormalizedEvent, paths []model.ObservedPath,
 		}
 	}
 
+	// 6. Check for logging or keys being disabled without a deletion
+	disrupted := timeline.Filter(events, func(e *model.NormalizedEvent) bool {
+		return e.Action.IsDestructive && !strings.HasPrefix(e.Action.Verb, "Delete") && !e.IsError()
+	})
+	add := func(matched []*model.NormalizedEvent, f model.ImpactFinding) {
+		if len(matched) == 0 {
+			return
+		}
+		f.ID = fmt.Sprintf("impact-%d", findingIndex)
+		findingIndex++
+		f.Confidence = model.ConfidenceObserved
+		seen := make(map[string]bool)
+		for _, e := range matched {
+			f.Evidence = append(f.Evidence, e.SourceRef)
+			if key := e.Identity.Lineage(); !seen[key] {
+				seen[key] = true
+				f.Identities = append(f.Identities, e.Identity)
+			}
+			for _, r := range e.Resources {
+				if key := "resource " + r.Name; !seen[key] {
+					seen[key] = true
+					f.AffectedResources = append(f.AffectedResources, r)
+				}
+			}
+		}
+		findings = append(findings, f)
+	}
+	add(disrupted, model.ImpactFinding{
+		Title:         "Observed Logging or Key Disruption",
+		Description:   fmt.Sprintf("Calls that change or stop audit logging, or disable or schedule deletion of keys, were observed: %s.", actionList(disrupted)),
+		Severity:      model.SensitivityCritical,
+		EvidenceBasis: "API calls recorded with success.",
+		Limitations:   "Logs establish that the calls succeeded. If logging was reduced, later activity may be missing from this evidence.",
+	})
+
+	// 7. Check for secrets being read
+	secretReads := timeline.Filter(events, func(e *model.NormalizedEvent) bool {
+		return e.Action.Normalized == "secretsmanager:GetSecretValue" && !e.IsError()
+	})
+	add(secretReads, model.ImpactFinding{
+		Title:         "Observed Secret Retrieval",
+		Description:   fmt.Sprintf("Secrets were retrieved: %s.", resourceList(secretReads)),
+		Severity:      model.SensitivityHigh,
+		EvidenceBasis: "Direct secretsmanager:GetSecretValue API calls recorded with success.",
+		Limitations:   "Applications read secrets routinely. The evidence does not show whether a secret was later used elsewhere.",
+	})
+
+	// 8. Check for resources opened to other accounts or the public
+	var grantees []string
+	shared := timeline.Filter(events, func(e *model.NormalizedEvent) bool {
+		if e.IsError() || !changesAccess(e.Action.Normalized) {
+			return false
+		}
+		outside := outsideGrantees(e)
+		grantees = append(grantees, outside...)
+		return len(outside) > 0
+	})
+	slices.Sort(grantees)
+	add(shared, model.ImpactFinding{
+		Title:         "Observed Resource Opened Beyond This Account",
+		Description:   fmt.Sprintf("Policy or sharing changes on %s name: %s.", resourceList(shared), strings.Join(slices.Compact(grantees), ", ")),
+		Severity:      model.SensitivityHigh,
+		EvidenceBasis: "Accounts named in the recorded request parameters of successful API calls.",
+		Limitations:   "Policy conditions are not evaluated, so effective access may be narrower. Use of the new access is not established.",
+	})
+
+	// 9. Check for denied attempts on sensitive assets
+	denied := timeline.Filter(events, func(e *model.NormalizedEvent) bool {
+		return isDenied(e) && slices.ContainsFunc(e.Resources, func(r model.ResourceRef) bool {
+			return r.Classification != nil && (r.Classification.Sensitivity == model.SensitivityCritical || r.Classification.Sensitivity == model.SensitivityHigh)
+		})
+	})
+	add(denied, model.ImpactFinding{
+		Title:         "Denied Attempts on Sensitive Assets",
+		Description:   fmt.Sprintf("%d call(s) were denied on: %s.", len(denied), resourceList(denied)),
+		Severity:      model.SensitivityMedium,
+		EvidenceBasis: "API calls recorded with an access denied error.",
+		Limitations:   "These calls did not succeed. A denial can also come from a misconfigured workload; intent is not established.",
+	})
+
 	return findings
+}
+
+func isDenied(e *model.NormalizedEvent) bool {
+	code := strings.ToLower(e.ErrorCode)
+	return strings.Contains(code, "denied") || strings.Contains(code, "unauthorized")
+}
+
+// changesAccess reports whether a call can open a resource to other accounts.
+func changesAccess(action string) bool {
+	switch action {
+	case "iam:CreateRole", "iam:UpdateAssumeRolePolicy", "s3:PutBucketPolicy", "kms:PutKeyPolicy", "secretsmanager:PutResourcePolicy",
+		"ec2:ModifySnapshotAttribute", "ec2:ModifyImageAttribute",
+		"rds:ModifyDBSnapshotAttribute", "rds:ModifyDBClusterSnapshotAttribute":
+		return true
+	}
+	return false
+}
+
+func actionList(events []*model.NormalizedEvent) string {
+	var names []string
+	for _, e := range events {
+		names = append(names, e.Action.Normalized)
+	}
+	return sortedList(names)
+}
+
+func resourceList(events []*model.NormalizedEvent) string {
+	var names []string
+	for _, e := range events {
+		for _, r := range e.Resources {
+			names = append(names, r.Name)
+		}
+	}
+	return sortedList(names)
+}
+
+func sortedList(names []string) string {
+	slices.Sort(names)
+	return strings.Join(slices.Compact(names), ", ")
 }
 
 func extractBucketFromResource(r model.ResourceRef) string {
@@ -280,14 +401,9 @@ func GenerateIncidentSummary(events []*model.NormalizedEvent, paths []model.Obse
 	// Collect unique identities deterministically
 	identityMap := make(map[string]model.IdentityRef)
 	for _, e := range events {
-		name := e.Identity.DisplayName()
-		if _, exists := identityMap[name]; !exists {
-			identityMap[name] = e.Identity
-		}
-		if e.Identity.ParentIdentity != nil {
-			parentName := e.Identity.ParentIdentity.DisplayName()
-			if _, exists := identityMap[parentName]; !exists {
-				identityMap[parentName] = *e.Identity.ParentIdentity
+		for id := &e.Identity; id != nil; id = id.ParentIdentity {
+			if _, exists := identityMap[id.Lineage()]; !exists {
+				identityMap[id.Lineage()] = *id
 			}
 		}
 	}
@@ -296,13 +412,16 @@ func GenerateIncidentSummary(events []*model.NormalizedEvent, paths []model.Obse
 	for _, id := range identityMap {
 		identities = append(identities, id)
 	}
-	sort.Slice(identities, func(i, j int) bool {
-		return identities[i].DisplayName() < identities[j].DisplayName()
+	slices.SortFunc(identities, func(a, b model.IdentityRef) int {
+		return cmp.Or(cmp.Compare(a.DisplayName(), b.DisplayName()), cmp.Compare(a.Lineage(), b.Lineage()))
 	})
 
 	// Collect unique affected classified assets
 	assetMap := make(map[string]model.ResourceRef)
 	for _, e := range events {
+		if e.IsError() {
+			continue // a failed call did not affect the asset
+		}
 		for _, r := range e.Resources {
 			if r.Classification != nil {
 				key := r.Name
@@ -347,7 +466,7 @@ func GenerateIncidentSummary(events []*model.NormalizedEvent, paths []model.Obse
 
 func generateAssessmentStatement(identities []model.IdentityRef, assets []model.ResourceRef, findings []model.ImpactFinding) string {
 	if len(findings) == 0 {
-		return "Activity is consistent with routine authorized operations. No sensitive resource access, privilege escalation, or destructive actions were established by the supplied evidence."
+		return "The supplied evidence triggered no findings. This does not establish that the activity was authorized or harmless: KlaudTrace checks a limited set of API calls, and activity that CloudTrail did not record cannot be ruled out."
 	}
 
 	var parts []string
@@ -355,6 +474,8 @@ func generateAssessmentStatement(identities []model.IdentityRef, assets []model.
 	for _, id := range identities {
 		idNames = append(idNames, id.DisplayName())
 	}
+
+	idNames = slices.Compact(idNames) // sorted, so same-named sessions are adjacent
 
 	parts = append(parts, fmt.Sprintf("CloudTrail evidence establishes activity involving identities [%s].", strings.Join(idNames, ", ")))
 

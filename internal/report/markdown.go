@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -123,12 +124,10 @@ func RenderMarkdown(summary *model.IncidentSummary) string {
 	return b.String()
 }
 
+var nonWord = regexp.MustCompile(`[^A-Za-z0-9_]`)
+
 func sanitizeForMermaid(s string) string {
-	s = strings.ReplaceAll(s, "-", "_")
-	s = strings.ReplaceAll(s, "/", "_")
-	s = strings.ReplaceAll(s, ":", "_")
-	s = strings.ReplaceAll(s, " ", "_")
-	s = strings.ReplaceAll(s, ".", "_")
+	s = nonWord.ReplaceAllString(s, "_") // e.g. "@" in a login name breaks the diagram
 	if len(s) > 20 {
 		s = s[:20]
 	}

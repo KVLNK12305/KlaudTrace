@@ -77,7 +77,7 @@ func deriveSessionKey(e *model.NormalizedEvent) string {
 		return e.Identity.AccessKeyID
 	}
 	if e.Identity.Type == model.IdentityTypeAssumedRole {
-		return strings.ToLower(e.Identity.SessionIssuerName + "/" + e.Identity.SessionName)
+		return strings.ToLower(e.Identity.Lineage())
 	}
 	if e.Identity.ARN != "" {
 		return strings.ToLower(e.Identity.ARN)

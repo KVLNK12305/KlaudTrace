@@ -173,7 +173,7 @@ Assessment:
 
 ## Command Center
 
-KlaudTrace is CLI-first, offline-first, and requires zero cloud credentials to run.
+KlaudTrace is CLI-first, offline-first, and requires zero cloud credentials to run. Every command takes a single log file or a folder of them, such as a synced CloudTrail bucket.
 
 ### 1. Reconstruct Incident
 ```bash
