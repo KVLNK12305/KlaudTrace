@@ -134,6 +134,10 @@ func normalizeIdentity(raw *RawUserIdentity) model.IdentityRef {
 		id.Type = model.IdentityTypeRoot
 	case "federateduser":
 		id.Type = model.IdentityTypeFederatedUser
+	case "samluser":
+		id.Type = model.IdentityTypeSAMLUser
+	case "webidentityuser":
+		id.Type = model.IdentityTypeWebIdentity
 	case "awsservice":
 		id.Type = model.IdentityTypeAWSService
 		if id.UserName == "" && raw.InvokedBy != "" {

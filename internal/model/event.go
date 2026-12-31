@@ -22,6 +22,7 @@ const (
 // EvidenceRef preserves source event traceability.
 type EvidenceRef struct {
 	EventID       string            `json:"event_id"`
+	SourceFile    string            `json:"source_file,omitempty"` // set when a folder was ingested
 	RecordIndex   int               `json:"record_index"`
 	Timestamp     time.Time         `json:"timestamp"`
 	EventSource   string            `json:"event_source"`

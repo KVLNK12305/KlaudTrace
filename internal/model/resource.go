@@ -38,6 +38,8 @@ const (
 	ResourceTypeCloudTrail     ResourceType = "cloudtrail:trail"
 	ResourceTypeDynamoDBTable  ResourceType = "dynamodb:table"
 	ResourceTypeSecretsManager ResourceType = "secretsmanager:secret"
+	ResourceTypeSnapshot       ResourceType = "snapshot"
+	ResourceTypeMachineImage   ResourceType = "ec2:image"
 	ResourceTypeLambdaFunction ResourceType = "lambda:function"
 	ResourceTypeUnknown        ResourceType = "unknown"
 )

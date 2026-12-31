@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-> **Assessment:** Activity is consistent with routine authorized operations. No sensitive resource access, privilege escalation, or destructive actions were established by the supplied evidence.
+> **Assessment:** The supplied evidence triggered no findings. This does not establish that the activity was authorized or harmless: KlaudTrace checks a limited set of API calls, and activity that CloudTrail did not record cannot be ruled out.
 
 | Metric | Value |
 | :--- | :--- |
@@ -44,7 +44,7 @@ flowchart TD
 
 ### Observed Path #2: PaymentServiceRole/payment-worker-1 activity
 
-**Confidence Level:** `OBSERVED`  
+**Confidence Level:** `UNDETERMINED`  
 **Summary:** Identity PaymentServiceRole/payment-worker-1 executed 2 observed actions across 2 resources.
 
 ```mermaid

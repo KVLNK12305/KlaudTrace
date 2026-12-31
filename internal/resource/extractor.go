@@ -131,6 +131,33 @@ func ExtractResources(raw *parser.RawCloudTrailEvent, norm *model.NormalizedEven
 					AccountID: norm.Identity.AccountID,
 				})
 			}
+
+		case "secretsmanager", "ec2", "rds":
+			// A slice, not a map: output order must be the same on every run.
+			for _, p := range []struct {
+				param   string
+				resType model.ResourceType
+			}{
+				{"secretId", model.ResourceTypeSecretsManager},
+				{"snapshotId", model.ResourceTypeSnapshot},
+				{"imageId", model.ResourceTypeMachineImage},
+				{"dBSnapshotIdentifier", model.ResourceTypeSnapshot},
+				{"dBClusterSnapshotIdentifier", model.ResourceTypeSnapshot},
+			} {
+				value, _ := params[p.param].(string)
+				res := model.ResourceRef{
+					Type:      p.resType,
+					Name:      value,
+					Region:    norm.AWSExecutionRegion,
+					AccountID: norm.Identity.AccountID,
+				}
+				if strings.HasPrefix(value, "arn:") {
+					res.ARN = value
+					// Secret names may contain slashes, so keep everything after the type.
+					res.Name = value[strings.LastIndex(value, ":")+1:]
+				}
+				addResource(res)
+			}
 		}
 	}
 

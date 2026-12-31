@@ -1,7 +1,9 @@
 package analysis
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 
 	"github.com/klaudtrace/klaudtrace/internal/correlation"
 	"github.com/klaudtrace/klaudtrace/internal/model"
@@ -61,19 +63,34 @@ func buildPathForGroup(group *correlation.SessionGroup, events []*model.Normaliz
 	firstEvt := events[0]
 	ident := firstEvt.Identity
 
-	// 1. Reconstruct identity hierarchy (Root -> AssumeRole -> Session)
-	if ident.ParentIdentity != nil {
-		pathConfidence = model.ConfidenceCorrelated
-		// Root identity
+	// 1. Reconstruct the full identity chain, origin first
+	var chain []model.IdentityRef
+	for id := &ident; id != nil; id = id.ParentIdentity {
+		chain = append(chain, *id)
+	}
+	slices.Reverse(chain)
+
+	if origin := chain[0]; origin.Type == model.IdentityTypeAssumedRole {
+		// Incomplete evidence / unobserved assumption
+		pathConfidence = model.ConfidenceUndetermined
+		nodes = append(nodes, model.ObservedPathNode{
+			Type:       model.PathNodeSession,
+			Label:      origin.DisplayName(),
+			Detail:     "Assumed role session (origin undetermined in provided logs)",
+			Confidence: model.ConfidenceUndetermined,
+		})
+	} else {
 		nodes = append(nodes, model.ObservedPathNode{
 			Type:       model.PathNodeIdentity,
-			Label:      ident.ParentIdentity.DisplayName(),
-			Detail:     ident.ParentIdentity.QualifiedName(),
+			Label:      origin.DisplayName(),
+			Detail:     origin.QualifiedName(),
 			Confidence: model.ConfidenceObserved,
 		})
+	}
 
-		// AssumeRole action
-		roleLabel := ident.SessionIssuerName
+	for _, session := range chain[1:] {
+		pathConfidence = weakest(pathConfidence, session.CorrelationConfidence)
+		roleLabel := session.SessionIssuerName
 		if roleLabel == "" {
 			roleLabel = "AssumedRole"
 		}
@@ -81,31 +98,12 @@ func buildPathForGroup(group *correlation.SessionGroup, events []*model.Normaliz
 			Type:       model.PathNodeRole,
 			Label:      roleLabel,
 			Detail:     fmt.Sprintf("AssumeRole -> %s", roleLabel),
-			Confidence: model.ConfidenceCorrelated,
-		})
-
-		// Assumed session
-		nodes = append(nodes, model.ObservedPathNode{
+			Confidence: session.CorrelationConfidence,
+		}, model.ObservedPathNode{
 			Type:       model.PathNodeSession,
-			Label:      ident.DisplayName(),
-			Detail:     fmt.Sprintf("Session: %s", ident.SessionName),
-			Confidence: model.ConfidenceCorrelated,
-		})
-	} else if ident.Type == model.IdentityTypeAssumedRole {
-		// Incomplete evidence / unobserved assumption
-		nodes = append(nodes, model.ObservedPathNode{
-			Type:       model.PathNodeSession,
-			Label:      ident.DisplayName(),
-			Detail:     "Assumed role session (origin undetermined in provided logs)",
-			Confidence: model.ConfidenceUndetermined,
-		})
-	} else {
-		// Direct identity
-		nodes = append(nodes, model.ObservedPathNode{
-			Type:       model.PathNodeIdentity,
-			Label:      ident.DisplayName(),
-			Detail:     ident.QualifiedName(),
-			Confidence: model.ConfidenceObserved,
+			Label:      session.DisplayName(),
+			Detail:     fmt.Sprintf("Session: %s", session.SessionName),
+			Confidence: session.CorrelationConfidence,
 		})
 	}
 
@@ -118,9 +116,14 @@ func buildPathForGroup(group *correlation.SessionGroup, events []*model.Normaliz
 		if actionLabel == "" {
 			actionLabel = e.EventName
 		}
+		failure := ""
+		if e.IsError() {
+			failure = "failed: " + cmp.Or(e.ErrorCode, e.ErrorMessage)
+		}
 		nodes = append(nodes, model.ObservedPathNode{
 			Type:        model.PathNodeAction,
 			Label:       actionLabel,
+			Detail:      failure,
 			Confidence:  model.ConfidenceObserved,
 			EvidenceRef: &e.SourceRef,
 		})
@@ -154,4 +157,13 @@ func buildPathForGroup(group *correlation.SessionGroup, events []*model.Normaliz
 		Evidence:   evidenceList,
 		Summary:    summary,
 	}
+}
+
+// weakest returns the less certain of two levels: a chain is only as strong as its weakest link.
+func weakest(a, b model.ConfidenceLevel) model.ConfidenceLevel {
+	order := []model.ConfidenceLevel{model.ConfidenceObserved, model.ConfidenceCorrelated, model.ConfidenceInferred, model.ConfidenceUndetermined}
+	if slices.Index(order, b) > slices.Index(order, a) {
+		return b
+	}
+	return a
 }

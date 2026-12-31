@@ -196,7 +196,7 @@
           }
         }
       ],
-      "confidence": "OBSERVED",
+      "confidence": "UNDETERMINED",
       "evidence": [
         {
           "event_id": "benign-evt-02",
@@ -225,5 +225,5 @@
     }
   ],
   "findings": null,
-  "assessment_statement": "Activity is consistent with routine authorized operations. No sensitive resource access, privilege escalation, or destructive actions were established by the supplied evidence."
+  "assessment_statement": "The supplied evidence triggered no findings. This does not establish that the activity was authorized or harmless: KlaudTrace checks a limited set of API calls, and activity that CloudTrail did not record cannot be ruled out."
 }
